@@ -1,5 +1,6 @@
 const express = require('express');
-const { gerarConteudoGemini, gerarMensagemUnicaRetorno } = require('../services/contextoRetorno');
+const { gerarConteudoGemini } = require('../services/gemini');
+const { gerarMensagemUnicaRetorno } = require('../services/contextoRetorno');
 
 const router = express.Router();
 

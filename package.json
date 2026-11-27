@@ -8,7 +8,8 @@
   "scripts": {
     "start": "node src/app.js",
     "dev": "nodemon src/app.js",
-    "usuario": "node scripts/usuarios.js"
+    "usuario": "node scripts/usuarios.js",
+    "gemini:atualizar": "node scripts/atualizarModeloGemini.js"
   },
   "engines": {
     "node": ">=18.0.0"
