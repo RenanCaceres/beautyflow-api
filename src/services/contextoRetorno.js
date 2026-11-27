@@ -5,7 +5,14 @@ function getAI() {
   if (!aiInstance) aiInstance = new GoogleGenAI({});
   return aiInstance;
 }
-const MODELO_PADRAO = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
+const MODELO_PADRAO = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const MODELOS_FALLBACK = [
+  MODELO_PADRAO,
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-3.8-flash',
+].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
 const CIDADE_NOME = process.env.CIDADE_NOME || 'São Paulo - SP';
 const CIDADE_LAT  = process.env.CIDADE_LAT  || '-23.5505';
@@ -263,18 +270,21 @@ const ANGULOS_CRIATIVOS = [
   'Destaque como é bom tirar uma pausa na rotina (mencionando o clima ou o dia) para renovar o procedimento.',
 ];
 
-async function gerarConteudoGemini(prompt) {
+async function gerarConteudoGemini(contents, config = undefined) {
   const ai = getAI();
-  try {
-    const r = await ai.models.generateContent({ model: MODELO_PADRAO, contents: prompt });
-    return r.text.trim();
-  } catch (e) {
-    if (MODELO_PADRAO !== 'gemini-2.5-flash') {
-      const r2 = await ai.models.generateContent({ model: 'gemini-2.5-flash', contents: prompt });
-      return r2.text.trim();
+  let ultimoErro = null;
+
+  for (const model of MODELOS_FALLBACK) {
+    try {
+      const payload = config ? { model, contents, config } : { model, contents };
+      const r = await ai.models.generateContent(payload);
+      return r.text.trim();
+    } catch (e) {
+      ultimoErro = e;
     }
-    throw e;
   }
+
+  throw ultimoErro;
 }
 
 async function gerarMensagemUnicaRetorno({
@@ -360,5 +370,6 @@ module.exports = {
   obterDatasComemorativasProximas,
   obterDisponibilidadeAgenda,
   montarContextoDia,
+  gerarConteudoGemini,
   gerarMensagemUnicaRetorno,
 };

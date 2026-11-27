@@ -1,15 +1,7 @@
 const express = require('express');
-const { GoogleGenAI } = require('@google/genai');
-const { gerarMensagemUnicaRetorno } = require('../services/contextoRetorno');
+const { gerarConteudoGemini, gerarMensagemUnicaRetorno } = require('../services/contextoRetorno');
 
 const router = express.Router();
-
-let aiInstance = null;
-function getAI() {
-  if (!aiInstance) aiInstance = new GoogleGenAI({});
-  return aiInstance;
-}
-const MODELO = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
 
 // POST /api/marketing/mensagem-retorno
 router.post('/mensagem-retorno', async (req, res) => {
@@ -67,26 +59,8 @@ router.post('/chat', async (req, res) => {
   }));
 
   try {
-    const ai = getAI();
-    let resposta;
-    try {
-      resposta = await ai.models.generateContent({
-        model: MODELO,
-        contents,
-        config: { systemInstruction: INSTRUCAO_SISTEMA },
-      });
-    } catch (e) {
-      if (MODELO !== 'gemini-2.5-flash') {
-        resposta = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents,
-          config: { systemInstruction: INSTRUCAO_SISTEMA },
-        });
-      } else {
-        throw e;
-      }
-    }
-    res.json({ resposta: resposta.text.trim() });
+    const resposta = await gerarConteudoGemini(contents, { systemInstruction: INSTRUCAO_SISTEMA });
+    res.json({ resposta });
   } catch (err) {
     console.error('Erro no chat de marketing com Gemini:', err);
     res.status(500).json({ erro: 'Falha ao gerar resposta' });
