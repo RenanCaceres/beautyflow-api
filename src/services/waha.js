@@ -33,30 +33,131 @@ function normalizar(tel) {
   return d;
 }
 
-async function statusSessao(session) {
+function montarConfigOffline(configAtual) {
+  const base = configAtual && typeof configAtual === 'object' ? configAtual : {};
+  const nowebAtual = base.noweb && typeof base.noweb === 'object' ? base.noweb : {};
+  return {
+    ...base,
+    noweb: {
+      ...nowebAtual,
+      markOnline: false,
+    },
+  };
+}
+
+async function obterSessao(session) {
   const sName = resolverSessao(session);
-  const s = await req(`/api/sessions/${encodeURIComponent(sName)}`);
+  return req(`/api/sessions/${encodeURIComponent(sName)}`);
+}
+
+async function statusSessao(session) {
+  const s = await obterSessao(session);
   return s.status; // WORKING = conectado
+}
+
+// Força presença global para "offline" (unavailable) para não ficar "online" eternamente
+// nem suprimir notificações push no celular
+async function marcarOffline(session) {
+  const sName = resolverSessao(session);
+  const enc = encodeURIComponent(sName);
+  try {
+    await req(`/api/${enc}/presence`, {
+      method: 'POST',
+      body: JSON.stringify({ presence: 'offline' }),
+    });
+    return true;
+  } catch (e) {
+    console.warn(`Aviso: falha ao definir presença offline na sessão WAHA '${sName}':`, e.message);
+    return false;
+  }
+}
+
+async function aguardarEMarcarOffline(sName, tentativas = 4) {
+  for (let i = 0; i < tentativas; i++) {
+    await sleep(1500);
+    const st = await statusSessao(sName).catch(() => null);
+    if (st === 'WORKING') {
+      await marcarOffline(sName);
+      return;
+    }
+    if (st && st !== 'STARTING') return;
+  }
 }
 
 async function reiniciarSessao(session) {
   const sName = resolverSessao(session);
   const enc = encodeURIComponent(sName);
+
+  const infoAtual = await obterSessao(sName).catch(() => null);
+  const novaConfig = montarConfigOffline(infoAtual?.config);
+
   try {
     await req(`/api/sessions/${enc}/stop`, { method: 'POST' });
   } catch {}
   await sleep(1500);
+
+  let statusAposPut = null;
   try {
-    await req(`/api/sessions/${enc}`, {
+    const resPut = await req(`/api/sessions/${enc}`, {
       method: 'PUT',
-      body: JSON.stringify({ name: sName, config: { noweb: { markOnline: false } } }),
+      body: JSON.stringify({ config: novaConfig }),
     });
-  } catch {
+    statusAposPut = resPut?.status || null;
+  } catch (e) {
+    console.warn(`Aviso: falha ao aplicar config markOnline=false na sessão WAHA '${sName}':`, e.message);
+  }
+
+  if (statusAposPut !== 'WORKING' && statusAposPut !== 'STARTING') {
     try {
       await req(`/api/sessions/${enc}/start`, { method: 'POST' });
     } catch (e) {
       console.error(`Erro ao reiniciar sessão WAHA ${sName}:`, e.message);
     }
+  }
+
+  await aguardarEMarcarOffline(sName);
+}
+
+// Garante que a sessão tenha noweb.markOnline=false e presença global offline
+async function garantirModoOffline(session) {
+  const sName = resolverSessao(session);
+  const enc = encodeURIComponent(sName);
+  const info = await obterSessao(sName);
+
+  if (info?.status === 'FAILED' || info?.status === 'STOPPED') {
+    console.log(`✿ Sessão WAHA '${sName}' encontrada em '${info.status}'. Acionando reinício...`);
+    await reiniciarSessao(sName);
+    return;
+  }
+
+  const engine = String(info?.engine?.engine || '').toUpperCase();
+  const suportaNoweb = !engine || engine === 'NOWEB';
+  const markOnlineAtual = info?.config?.noweb?.markOnline;
+
+  if (suportaNoweb && markOnlineAtual !== false) {
+    const novaConfig = montarConfigOffline(info?.config);
+    try {
+      console.log(
+        `✿ Sessão WAHA '${sName}' com noweb.markOnline=${String(markOnlineAtual)}. Atualizando para false...`
+      );
+      const atualizada = await req(`/api/sessions/${enc}`, {
+        method: 'PUT',
+        body: JSON.stringify({ config: novaConfig }),
+      });
+      if (atualizada?.status === 'STOPPED') {
+        await req(`/api/sessions/${enc}/start`, { method: 'POST' });
+      }
+      await aguardarEMarcarOffline(sName);
+      return;
+    } catch (e) {
+      console.warn(`Aviso: falha ao atualizar markOnline=false na sessão WAHA '${sName}':`, e.message);
+    }
+  }
+
+  if (info?.status === 'WORKING') {
+    await marcarOffline(sName);
+  } else if (info?.status === 'STARTING') {
+    await aguardarEMarcarOffline(sName);
   }
 }
 
@@ -72,19 +173,34 @@ async function resolverChatId(tel, session) {
 
 async function enviarTexto(tel, texto, session) {
   const sName = resolverSessao(session);
-  const chatId = await resolverChatId(tel, sName);
-  const body = (extra) => JSON.stringify({ session: sName, chatId, ...extra });
 
-  // Simula "digitando..." por 2 a 5 segundos para parecer humano e reduzir risco de banimento
   try {
-    await req('/api/startTyping', { method: 'POST', body: body() });
-    await sleep(2000 + Math.random() * 3000);
-    await req('/api/stopTyping', { method: 'POST', body: body() });
-  } catch {
-    // Se a engine do WAHA não suportar typing indicator, segue normalmente para o envio
-  }
+    const chatId = await resolverChatId(tel, sName);
+    const body = (extra) => JSON.stringify({ session: sName, chatId, ...extra });
 
-  return req('/api/sendText', { method: 'POST', body: body({ text: texto }) });
+    // Simula "digitando..." por 2 a 5 segundos para parecer humano e reduzir risco de banimento
+    try {
+      await req('/api/startTyping', { method: 'POST', body: body() });
+      await sleep(2000 + Math.random() * 3000);
+      await req('/api/stopTyping', { method: 'POST', body: body() });
+    } catch {
+      // Se a engine do WAHA não suportar typing indicator, segue normalmente para o envio
+    }
+
+    return await req('/api/sendText', { method: 'POST', body: body({ text: texto }) });
+  } finally {
+    // startTyping e sendText mudam a presença da sessão para "online"; força volta para "offline"
+    await sleep(1000);
+    await marcarOffline(sName);
+  }
 }
 
-module.exports = { statusSessao, reiniciarSessao, enviarTexto, normalizar };
+module.exports = {
+  obterSessao,
+  statusSessao,
+  reiniciarSessao,
+  garantirModoOffline,
+  marcarOffline,
+  enviarTexto,
+  normalizar,
+};

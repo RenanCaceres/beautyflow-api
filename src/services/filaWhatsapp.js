@@ -213,11 +213,7 @@ async function iniciar() {
       );
       for (const row of sessoes.rows) {
         try {
-          const st = await waha.statusSessao(row.sessao);
-          if (st === 'FAILED' || st === 'STOPPED') {
-            console.log(`✿ Sessão WAHA '${row.sessao}' encontrada em '${st}'. Acionando reinício...`);
-            await waha.reiniciarSessao(row.sessao);
-          }
+          await waha.garantirModoOffline(row.sessao);
         } catch (err) {
           console.warn(`Aviso: não foi possível checar sessão WAHA '${row.sessao}':`, err.message);
         }
