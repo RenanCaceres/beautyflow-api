@@ -5,8 +5,13 @@ const waha = require('./waha');
 const DELAY_MIN  = Number(process.env.WA_DELAY_MIN_S  || 25);  // segundos mínimos entre envios
 const DELAY_MAX  = Number(process.env.WA_DELAY_MAX_S  || 60);  // segundos máximos entre envios
 const LIMITE_24H = Number(process.env.WA_LIMITE_24H   || 100); // máximo de mensagens em 24h por usuário
+const PRESENCE_OFFLINE_INTERVAL_MS = Math.max(
+  15,
+  Number(process.env.WA_PRESENCE_OFFLINE_INTERVAL_S || 30)
+) * 1000;
 
 let timerAtual = null;
+let timerPresenca = null;
 let processando = false;
 
 function obterConfigFila() {
@@ -196,6 +201,37 @@ function acordarFila() {
   }
 }
 
+async function listarSessoesAtivas() {
+  const sessoes = await query(
+    `SELECT DISTINCT TRIM(waha_session) AS sessao
+     FROM usuarios
+     WHERE ativo = TRUE AND COALESCE(TRIM(waha_session), '') <> ''`
+  );
+  return sessoes.rows.map((r) => r.sessao);
+}
+
+// Mantém todas as sessões WORKING em presença "offline" para contornar reconexões
+// internas do WAHA e pacotes de presença implícitos do Baileys (creds.update)
+async function manterSessoesOffline() {
+  try {
+    const sessoes = await listarSessoesAtivas();
+    for (const sessao of sessoes) {
+      try {
+        const info = await waha.obterSessao(sessao);
+        if (info?.status === 'WORKING') {
+          await waha.marcarOffline(sessao);
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
+function iniciarGuardaPresencaOffline() {
+  if (timerPresenca) clearInterval(timerPresenca);
+  timerPresenca = setInterval(manterSessoesOffline, PRESENCE_OFFLINE_INTERVAL_MS);
+  if (typeof timerPresenca.unref === 'function') timerPresenca.unref();
+}
+
 async function iniciar() {
   try {
     await limparFilaObsoleta();
@@ -206,22 +242,19 @@ async function iniciar() {
     );
 
     try {
-      const sessoes = await query(
-        `SELECT DISTINCT TRIM(waha_session) AS sessao
-         FROM usuarios
-         WHERE ativo = TRUE AND COALESCE(TRIM(waha_session), '') <> ''`
-      );
-      for (const row of sessoes.rows) {
+      const sessoes = await listarSessoesAtivas();
+      for (const sessao of sessoes) {
         try {
-          await waha.garantirModoOffline(row.sessao);
+          await waha.garantirModoOffline(sessao);
         } catch (err) {
-          console.warn(`Aviso: não foi possível checar sessão WAHA '${row.sessao}':`, err.message);
+          console.warn(`Aviso: não foi possível checar sessão WAHA '${sessao}':`, err.message);
         }
       }
     } catch (e) {
       console.warn('Aviso: falha ao listar sessões WAHA na inicialização:', e.message);
     }
 
+    iniciarGuardaPresencaOffline();
     ciclo();
   } catch (e) {
     console.error('Erro ao iniciar worker WhatsApp:', e.message);
