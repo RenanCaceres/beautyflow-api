@@ -1,6 +1,7 @@
 // Cliente para a API do WAHA (https://waha.devlike.pro)
 const BASE = process.env.WAHA_URL || 'http://localhost:3001';
 const DEFAULT_SESSION = process.env.WAHA_SESSION || 'default';
+const REQUEST_TIMEOUT_MS = Math.max(5000, Number(process.env.WAHA_TIMEOUT_MS || 15000));
 
 function getHeaders() {
   const headers = { 'Content-Type': 'application/json' };
@@ -16,9 +17,30 @@ function resolverSessao(session) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Identifica falhas temporárias de rede/reinício do container WAHA
+// (ex.: durante atualização automática ou reboot do servidor)
+function ehErroTransitorioWaha(err) {
+  const msg = String(err?.message || err || '');
+  const code = String(err?.cause?.code || err?.code || '');
+  if (/^WAHA (502|503|504):/.test(msg)) return true;
+  if (/fetch failed|network|timeout|aborted|socket hang up|econnrefused|econnreset|etimedout/i.test(msg)) {
+    return true;
+  }
+  return [
+    'ECONNREFUSED',
+    'ECONNRESET',
+    'ETIMEDOUT',
+    'EPIPE',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'UND_ERR_HEADERS_TIMEOUT',
+    'UND_ERR_SOCKET',
+  ].includes(code);
+}
+
 async function req(path, opts = {}) {
   const r = await fetch(BASE + path, {
     ...opts,
+    signal: opts.signal || AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: { ...getHeaders(), ...(opts.headers || {}) },
   });
   const txt = await r.text();
@@ -203,4 +225,5 @@ module.exports = {
   marcarOffline,
   enviarTexto,
   normalizar,
+  ehErroTransitorioWaha,
 };

@@ -1,0 +1,16 @@
+services:
+  waha:
+    image: devlikeapro/waha:latest
+    container_name: beautyflow-waha
+    restart: always
+    ports:
+      - "127.0.0.1:${WAHA_PORT:-3001}:3000"
+    volumes:
+      - "${WAHA_SESSIONS_DIR:-/home/renan/.waha}:/app/.sessions"
+    env_file:
+      - waha.env
+    environment:
+      # Busca automaticamente a versao mais recente do WhatsApp Web ao subir o container
+      WAHA_NOWEB_WA_VERSION: "auto-web"
+      # Nunca marcar o numero como online automaticamente (mantem "visto por ultimo" normal)
+      WAHA_PRESENCE_AUTO_ONLINE: "False"

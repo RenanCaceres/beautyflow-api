@@ -3,3 +3,6 @@ node_modules/
 !.env.example
 *.log
 
+
+# Segredos locais do container WAHA
+ops/waha/waha.env
